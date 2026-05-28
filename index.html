@@ -1,0 +1,557 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="NutriLog">
+<meta name="theme-color" content="#059669">
+<link rel="manifest" href="./manifest.json">
+<link rel="apple-touch-icon" href="./icon-192.png">
+<title>NutriLog</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  html, body, #root { height: 100%; width: 100%; overflow-x: hidden; }
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Hiragino Sans', 'Noto Sans JP', sans-serif; background: #FAFAF8; }
+  input:focus, select:focus { border-color: #059669 !important; box-shadow: 0 0 0 3px rgba(5,150,105,0.1); outline: none; }
+  button:active { transform: scale(0.97); }
+  @keyframes pulse { 0%,100% { opacity:1 } 50% { opacity:0.5 } }
+</style>
+<script crossorigin src="https://cdnjs.cloudflare.com/ajax/libs/react/18.3.1/umd/react.production.min.js"></script>
+<script crossorigin src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.production.min.js"></script>
+<script crossorigin src="https://cdnjs.cloudflare.com/ajax/libs/recharts/2.12.7/Recharts.min.js"></script>
+<script crossorigin src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.24.7/babel.min.js"></script>
+</head>
+<body>
+<div id="root"></div>
+<script>
+// Register Service Worker for PWA
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('./sw.js').catch(() => {});
+}
+</script>
+<script type="text/babel">
+const { useState, useEffect, useCallback, useRef, useMemo } = React;
+const { PieChart, Pie, Cell, ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, CartesianGrid } = Recharts;
+
+// ============================================================
+// NutriLog — AI搭載カロリー＆栄養管理アプリ
+// ============================================================
+
+const MEAL_SLOTS = [
+  { key: "breakfast", label: "朝食", icon: "🌅", color: "#F59E0B" },
+  { key: "lunch", label: "昼食", icon: "☀️", color: "#3B82F6" },
+  { key: "dinner", label: "夕食", icon: "🌙", color: "#8B5CF6" },
+  { key: "snack", label: "間食", icon: "🍪", color: "#EC4899" },
+];
+
+const PFC_COLORS = { protein: "#3B82F6", fat: "#F59E0B", carb: "#10B981" };
+
+const DEFAULT_PROFILE = {
+  targetCalories: 2000,
+  targetPFC: { p: 25, f: 25, c: 50 },
+  height: 170, weight: 65, age: 30, gender: "other",
+  activityLevel: "moderate", restrictions: [],
+};
+
+const FOOD_DATABASE = [
+  { id: "f001", name: "白米ごはん", servingSize: 150, calories: 234, protein: 3.8, fat: 0.5, carbohydrate: 51.3, fiber: 0.5, sodium: 2, confidence: "high", source: "database" },
+  { id: "f002", name: "玄米ごはん", servingSize: 150, calories: 228, protein: 4.2, fat: 1.5, carbohydrate: 49.5, fiber: 2.1, sodium: 2, confidence: "high", source: "database" },
+  { id: "f003", name: "親子丼", servingSize: 400, calories: 570, protein: 28, fat: 15, carbohydrate: 78, fiber: 1.5, sodium: 850, confidence: "high", source: "database" },
+  { id: "f004", name: "カルボナーラ", servingSize: 350, calories: 620, protein: 22, fat: 28, carbohydrate: 68, fiber: 2, sodium: 780, confidence: "high", source: "database" },
+  { id: "f005", name: "鶏むね肉（皮なし）", servingSize: 100, calories: 108, protein: 22.3, fat: 1.5, carbohydrate: 0, fiber: 0, sodium: 42, confidence: "high", source: "database" },
+  { id: "f006", name: "鶏もも肉", servingSize: 100, calories: 200, protein: 16.2, fat: 14, carbohydrate: 0, fiber: 0, sodium: 70, confidence: "high", source: "database" },
+  { id: "f007", name: "鮭の塩焼き", servingSize: 80, calories: 110, protein: 18, fat: 4, carbohydrate: 0.1, fiber: 0, sodium: 380, confidence: "high", source: "database" },
+  { id: "f008", name: "味噌汁", servingSize: 180, calories: 32, protein: 2.2, fat: 0.8, carbohydrate: 3.5, fiber: 0.5, sodium: 520, confidence: "high", source: "database" },
+  { id: "f009", name: "サラダ（グリーン）", servingSize: 120, calories: 25, protein: 1.5, fat: 0.3, carbohydrate: 4.5, fiber: 2, sodium: 15, confidence: "high", source: "database" },
+  { id: "f010", name: "納豆", servingSize: 50, calories: 100, protein: 8.3, fat: 5, carbohydrate: 6.1, fiber: 3.4, sodium: 3, confidence: "high", source: "database" },
+  { id: "f011", name: "卵焼き", servingSize: 60, calories: 90, protein: 6.2, fat: 6.5, carbohydrate: 1.8, fiber: 0, sodium: 210, confidence: "high", source: "database" },
+  { id: "f012", name: "豚の生姜焼き", servingSize: 150, calories: 310, protein: 20, fat: 22, carbohydrate: 8, fiber: 0.5, sodium: 680, confidence: "high", source: "database" },
+  { id: "f013", name: "牛丼", servingSize: 400, calories: 650, protein: 22, fat: 20, carbohydrate: 92, fiber: 2, sodium: 950, confidence: "high", source: "database" },
+  { id: "f014", name: "唐揚げ", servingSize: 120, calories: 290, protein: 18, fat: 18, carbohydrate: 12, fiber: 0.3, sodium: 450, confidence: "high", source: "database" },
+  { id: "f015", name: "トースト（食パン1枚）", servingSize: 60, calories: 156, protein: 5.6, fat: 2.6, carbohydrate: 27.8, fiber: 1.4, sodium: 310, confidence: "high", source: "database" },
+  { id: "f016", name: "目玉焼き", servingSize: 60, calories: 94, protein: 6.8, fat: 7.2, carbohydrate: 0.2, fiber: 0, sodium: 180, confidence: "high", source: "database" },
+  { id: "f017", name: "ヨーグルト（プレーン）", servingSize: 100, calories: 62, protein: 3.6, fat: 3, carbohydrate: 4.9, fiber: 0, sodium: 48, confidence: "high", source: "database" },
+  { id: "f018", name: "バナナ", servingSize: 100, calories: 86, protein: 1.1, fat: 0.2, carbohydrate: 22.5, fiber: 1.1, sodium: 0, confidence: "high", source: "database" },
+  { id: "f019", name: "カレーライス", servingSize: 450, calories: 690, protein: 18, fat: 22, carbohydrate: 105, fiber: 4, sodium: 1100, confidence: "high", source: "database" },
+  { id: "f020", name: "ラーメン（醤油）", servingSize: 500, calories: 470, protein: 18, fat: 12, carbohydrate: 72, fiber: 2, sodium: 2200, confidence: "medium", source: "database" },
+  { id: "f021", name: "おにぎり（鮭）", servingSize: 110, calories: 175, protein: 5, fat: 1.2, carbohydrate: 37, fiber: 0.4, sodium: 420, confidence: "high", source: "database" },
+  { id: "f022", name: "サンドイッチ（ハムレタス）", servingSize: 150, calories: 260, protein: 10, fat: 10, carbohydrate: 32, fiber: 1.5, sodium: 550, confidence: "medium", source: "database" },
+  { id: "f023", name: "うどん（かけ）", servingSize: 350, calories: 320, protein: 9, fat: 1.5, carbohydrate: 68, fiber: 2, sodium: 1400, confidence: "high", source: "database" },
+  { id: "f024", name: "そば（もり）", servingSize: 260, calories: 280, protein: 12, fat: 2, carbohydrate: 54, fiber: 3, sodium: 600, confidence: "high", source: "database" },
+  { id: "f025", name: "プロテインバー", servingSize: 60, calories: 210, protein: 20, fat: 7, carbohydrate: 18, fiber: 3, sodium: 120, confidence: "medium", source: "database" },
+  { id: "f026", name: "アイスコーヒー（無糖）", servingSize: 200, calories: 8, protein: 0.4, fat: 0, carbohydrate: 1.4, fiber: 0, sodium: 2, confidence: "high", source: "database" },
+  { id: "f027", name: "豆腐（木綿）", servingSize: 150, calories: 108, protein: 10.5, fat: 6.3, carbohydrate: 2.4, fiber: 0.6, sodium: 12, confidence: "high", source: "database" },
+  { id: "f028", name: "焼き魚定食", servingSize: 500, calories: 550, protein: 32, fat: 12, carbohydrate: 75, fiber: 3, sodium: 1200, confidence: "medium", source: "database" },
+  { id: "f029", name: "チョコレート", servingSize: 50, calories: 275, protein: 3.5, fat: 17, carbohydrate: 27, fiber: 2, sodium: 30, confidence: "high", source: "database" },
+  { id: "f030", name: "りんご", servingSize: 200, calories: 108, protein: 0.4, fat: 0.2, carbohydrate: 28, fiber: 3, sodium: 0, confidence: "high", source: "database" },
+];
+
+// --- ユーティリティ ---
+const formatDate = (d) => {
+  const date = new Date(d);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+};
+const getToday = () => formatDate(new Date());
+const getDayOfWeek = (dateStr) => ["日","月","火","水","木","金","土"][new Date(dateStr).getDay()];
+const generateId = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+const calcPFC = (items) => {
+  let p = 0, f = 0, c = 0;
+  items.forEach((item) => {
+    const m = item.servingMultiplier || 1;
+    p += (item.nutrition?.protein || 0) * m;
+    f += (item.nutrition?.fat || 0) * m;
+    c += (item.nutrition?.carbohydrate || 0) * m;
+  });
+  const pCal = p * 4, fCal = f * 9, cCal = c * 4;
+  const total = pCal + fCal + cCal || 1;
+  return {
+    protein: { grams: p, calories: pCal, percentage: (pCal / total) * 100 },
+    fat: { grams: f, calories: fCal, percentage: (fCal / total) * 100 },
+    carbohydrate: { grams: c, calories: cCal, percentage: (cCal / total) * 100 },
+  };
+};
+const calcTotalCalories = (items) => items.reduce((sum, i) => sum + (i.nutrition?.calories || 0) * (i.servingMultiplier || 1), 0);
+
+// --- ストレージ (localStorage for standalone PWA) ---
+const storageGet = (key) => {
+  try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : null; } catch { return null; }
+};
+const storageSet = (key, val) => {
+  try { localStorage.setItem(key, JSON.stringify(val)); } catch {}
+};
+
+// --- AI API (requires API key) ---
+const getApiKey = () => localStorage.getItem("nutrilog-api-key") || "";
+
+const estimateNutritionAI = async (query) => {
+  const apiKey = getApiKey();
+  if (!apiKey) { alert("設定画面でClaude APIキーを入力してください"); return null; }
+  try {
+    const res = await fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-api-key": apiKey, "anthropic-version": "2023-06-01", "anthropic-dangerous-direct-browser-access": "true" },
+      body: JSON.stringify({
+        model: "claude-sonnet-4-20250514", max_tokens: 500,
+        messages: [{ role: "user", content: `あなたは栄養士です。以下の料理・食材の栄養情報をJSON形式で返してください。日本食品標準成分表（八訂）をベースに、一般的な1人前の分量で推定してください。\n\n料理/食材: "${query}"\n\n以下のJSON形式のみで回答してください（他のテキストは不要）:\n{"name":"料理名","servingSize":基準量g,"calories":kcal,"protein":タンパク質g,"fat":脂質g,"carbohydrate":炭水化物g,"fiber":食物繊維g,"sodium":ナトリウムmg,"confidence":"high" or "medium" or "low"}` }],
+      }),
+    });
+    const data = await res.json();
+    const text = data.content?.[0]?.text || "";
+    const parsed = JSON.parse(text.replace(/```json|```/g, "").trim());
+    return { ...parsed, id: generateId(), source: "ai_estimated", foodName: parsed.name };
+  } catch (e) { console.error(e); alert("AI推定に失敗しました"); return null; }
+};
+
+const getAIAdvice = async (prompt) => {
+  const apiKey = getApiKey();
+  if (!apiKey) return "設定画面でClaude APIキーを入力してください。";
+  try {
+    const res = await fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-api-key": apiKey, "anthropic-version": "2023-06-01", "anthropic-dangerous-direct-browser-access": "true" },
+      body: JSON.stringify({ model: "claude-sonnet-4-20250514", max_tokens: 500, messages: [{ role: "user", content: prompt }] }),
+    });
+    const data = await res.json();
+    return data.content?.[0]?.text || "アドバイスを取得できませんでした。";
+  } catch { return "エラーが発生しました。"; }
+};
+
+const estimateIngredientsAI = async (dishName, ingredients) => {
+  const apiKey = getApiKey();
+  if (!apiKey) { alert("設定画面でClaude APIキーを入力してください"); return null; }
+  const ingredientList = ingredients.filter(ig => ig.name.trim()).map(ig => ig.amount.trim() ? `${ig.name} ${ig.amount}` : ig.name).join("\n- ");
+  try {
+    const res = await fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-api-key": apiKey, "anthropic-version": "2023-06-01", "anthropic-dangerous-direct-browser-access": "true" },
+      body: JSON.stringify({
+        model: "claude-sonnet-4-20250514", max_tokens: 800,
+        messages: [{ role: "user", content: `あなたは管理栄養士です。以下の料理の栄養素を算出してください。\n\n【料理名】${dishName}\n【食材リスト】\n- ${ingredientList}\n\n各食材の栄養素を個別に算出し、合計も出してください。日本食品標準成分表（八訂）をベースに推定してください。分量の指定がない食材は一般的な1人前の量で推定してください。\n\n以下のJSON形式のみで回答してください（他のテキストは不要）:\n{"dishName":"料理名","ingredients":[{"name":"食材名","amount":"分量","calories":数値,"protein":数値,"fat":数値,"carbohydrate":数値,"fiber":数値}],"total":{"calories":合計kcal,"protein":合計g,"fat":合計g,"carbohydrate":合計g,"fiber":合計g,"sodium":推定mg},"confidence":"high" or "medium" or "low","servingSize":合計g}` }],
+      }),
+    });
+    const data = await res.json();
+    const text = data.content?.[0]?.text || "";
+    return JSON.parse(text.replace(/```json|```/g, "").trim());
+  } catch (e) { console.error(e); alert("AI推定に失敗しました"); return null; }
+};
+
+// --- Components ---
+const PFCDonut = ({ pfc, size = 140 }) => {
+  const data = [
+    { name: "P", value: pfc.protein.percentage || 0 },
+    { name: "F", value: pfc.fat.percentage || 0 },
+    { name: "C", value: pfc.carbohydrate.percentage || 0 },
+  ];
+  const colors = [PFC_COLORS.protein, PFC_COLORS.fat, PFC_COLORS.carb];
+  if (!data.some(d => d.value > 0)) return <div style={{ width: size, height: size, display: "flex", alignItems: "center", justifyContent: "center", borderRadius: "50%", border: "3px dashed #ddd", color: "#aaa", fontSize: 12 }}>データなし</div>;
+  return <div style={{ width: size, height: size }}><ResponsiveContainer><PieChart><Pie data={data} cx="50%" cy="50%" innerRadius={size*0.28} outerRadius={size*0.44} dataKey="value" strokeWidth={0}>{data.map((_,i)=><Cell key={i} fill={colors[i]}/>)}</Pie></PieChart></ResponsiveContainer></div>;
+};
+
+const PFCLegend = ({ pfc }) => (
+  <div style={{ display: "flex", gap: 16, flexWrap: "wrap", fontSize: 12 }}>
+    {[{ l: "P", c: PFC_COLORS.protein, d: pfc.protein }, { l: "F", c: PFC_COLORS.fat, d: pfc.fat }, { l: "C", c: PFC_COLORS.carb, d: pfc.carbohydrate }].map(({ l, c, d }) => (
+      <div key={l} style={{ display: "flex", alignItems: "center", gap: 4 }}><div style={{ width: 10, height: 10, borderRadius: 3, background: c }} /><span style={{ fontWeight: 600, color: c }}>{l}</span><span style={{ color: "#666" }}>{d.grams.toFixed(1)}g ({d.percentage.toFixed(0)}%)</span></div>
+    ))}
+  </div>
+);
+
+const ProgressBar = ({ current, target, label }) => {
+  const pct = Math.min((current / (target || 1)) * 100, 100);
+  const over = current > target;
+  return <div style={{ marginBottom: 8 }}><div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, marginBottom: 4, color: "#555" }}><span>{label}</span><span style={{ fontWeight: 600, color: over ? "#EF4444" : "#10B981" }}>{Math.round(current)} / {target} kcal</span></div><div style={{ height: 8, background: "#E5E7EB", borderRadius: 99, overflow: "hidden" }}><div style={{ height: "100%", width: `${pct}%`, background: over ? "linear-gradient(90deg,#F59E0B,#EF4444)" : "linear-gradient(90deg,#10B981,#3B82F6)", borderRadius: 99, transition: "width 0.5s ease" }} /></div></div>;
+};
+
+// ============================================================
+// Main App
+// ============================================================
+function NutriLog() {
+  const [page, setPage] = useState("home");
+  const [selectedDate, setSelectedDate] = useState(getToday());
+  const [meals, setMeals] = useState({});
+  const [favorites, setFavorites] = useState([]);
+  const [profile, setProfile] = useState(DEFAULT_PROFILE);
+  const [aiCache, setAiCache] = useState({});
+  const [estimatedFoods, setEstimatedFoods] = useState([]);
+  const [addSlot, setAddSlot] = useState(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchResults, setSearchResults] = useState([]);
+  const [isEstimating, setIsEstimating] = useState(false);
+  const [servingMultiplier, setServingMultiplier] = useState(1);
+  const [adviceLoading, setAdviceLoading] = useState(false);
+  const [currentAdvice, setCurrentAdvice] = useState(null);
+  const [adviceType, setAdviceType] = useState(null);
+  const [calendarMonth, setCalendarMonth] = useState(new Date());
+  const [detailFood, setDetailFood] = useState(null);
+  const [addMealTab, setAddMealTab] = useState("search");
+  const [favSortBy, setFavSortBy] = useState("name");
+  const [editingProfile, setEditingProfile] = useState(null);
+  const [customFood, setCustomFood] = useState({ name: "", ingredients: [{ name: "", amount: "" }], result: null, estimating: false });
+  const [apiKeyInput, setApiKeyInput] = useState("");
+
+  // --- Init from localStorage ---
+  useEffect(() => {
+    const m = storageGet("nutrilog-meals"); if (m) setMeals(m);
+    const f = storageGet("nutrilog-favorites"); if (f) setFavorites(f);
+    const p = storageGet("nutrilog-profile"); if (p) setProfile({...DEFAULT_PROFILE,...p});
+    const ac = storageGet("nutrilog-ai-cache"); if (ac) setAiCache(ac);
+    const ef = storageGet("nutrilog-estimated-foods"); if (ef) setEstimatedFoods(ef);
+    setApiKeyInput(getApiKey());
+  }, []);
+
+  useEffect(() => { storageSet("nutrilog-meals", meals); }, [meals]);
+  useEffect(() => { storageSet("nutrilog-favorites", favorites); }, [favorites]);
+  useEffect(() => { storageSet("nutrilog-profile", profile); }, [profile]);
+  useEffect(() => { storageSet("nutrilog-ai-cache", aiCache); }, [aiCache]);
+  useEffect(() => { storageSet("nutrilog-estimated-foods", estimatedFoods); }, [estimatedFoods]);
+
+  const allFoods = useMemo(() => [...FOOD_DATABASE, ...estimatedFoods], [estimatedFoods]);
+
+  const handleSearch = useCallback((q) => {
+    setSearchQuery(q);
+    if (!q.trim()) { setSearchResults([]); return; }
+    setSearchResults(allFoods.filter((f) => f.name.toLowerCase().includes(q.toLowerCase())));
+  }, [allFoods]);
+
+  const handleAIEstimate = async () => {
+    if (!searchQuery.trim() || isEstimating) return;
+    setIsEstimating(true);
+    const result = await estimateNutritionAI(searchQuery);
+    setIsEstimating(false);
+    if (result) {
+      const nf = { id: result.id, name: result.name||result.foodName||searchQuery, servingSize: result.servingSize||100, calories: result.calories, protein: result.protein, fat: result.fat, carbohydrate: result.carbohydrate, fiber: result.fiber||0, sodium: result.sodium||0, confidence: result.confidence||"medium", source: "ai_estimated" };
+      setEstimatedFoods(p => [...p, nf]);
+      setSearchResults([nf]);
+    }
+  };
+
+  const addMealItem = (food) => {
+    if (!addSlot) return;
+    setMeals(prev => {
+      const dm = prev[selectedDate] || {};
+      return { ...prev, [selectedDate]: { ...dm, [addSlot]: [...(dm[addSlot]||[]), { id: generateId(), nutrition: food, servingMultiplier }] } };
+    });
+    setAddSlot(null); setSearchQuery(""); setSearchResults([]); setServingMultiplier(1); setPage("home");
+  };
+
+  const removeMealItem = (date, slot, itemId) => {
+    setMeals(prev => {
+      const dm = { ...prev[date] };
+      dm[slot] = (dm[slot]||[]).filter(i => i.id !== itemId);
+      if (!dm[slot].length) delete dm[slot];
+      return { ...prev, [date]: dm };
+    });
+  };
+
+  const toggleFavorite = (food) => setFavorites(prev => prev.find(f => f.id === food.id) ? prev.filter(f => f.id !== food.id) : [...prev, { ...food, usageCount: 0, tags: [] }]);
+  const isFavorite = (id) => favorites.some(f => f.id === id);
+  const getDayItems = (date) => Object.values(meals[date]||{}).flat();
+  const getDayCalories = (date) => calcTotalCalories(getDayItems(date));
+  const getDayPFC = (date) => calcPFC(getDayItems(date));
+
+  const getMealAdvice = async (date, slot) => {
+    const key = `meal-${date}-${slot}`;
+    if (aiCache[key]) { setCurrentAdvice(aiCache[key]); setAdviceType("meal"); return; }
+    setAdviceLoading(true); setAdviceType("meal");
+    const items = meals[date]?.[slot]||[];
+    const pfc = calcPFC(items);
+    const remaining = profile.targetCalories - getDayCalories(date);
+    const slotLabel = MEAL_SLOTS.find(s => s.key === slot)?.label || slot;
+    const prompt = `あなたは管理栄養士のアシスタントです。以下の食事記録に対して、簡潔で実用的なアドバイスを日本語で提供してください。\n\n【食事タイプ】${slotLabel}\n【食事内容】\n${items.map(i => `- ${i.nutrition.name}: ${Math.round(i.nutrition.calories*i.servingMultiplier)}kcal (P:${(i.nutrition.protein*i.servingMultiplier).toFixed(1)}g F:${(i.nutrition.fat*i.servingMultiplier).toFixed(1)}g C:${(i.nutrition.carbohydrate*i.servingMultiplier).toFixed(1)}g)`).join("\n")}\n\n【PFCバランス】P:${pfc.protein.percentage.toFixed(0)}% F:${pfc.fat.percentage.toFixed(0)}% C:${pfc.carbohydrate.percentage.toFixed(0)}%\n【目標PFC】P:${profile.targetPFC.p}% F:${profile.targetPFC.f}% C:${profile.targetPFC.c}%\n【本日の残りカロリー】${Math.round(remaining)}kcal\n\n1. この食事の良い点\n2. 改善できるポイント\n3. 次の食事への具体的な提案\n\n300文字以内で回答してください。`;
+    const advice = await getAIAdvice(prompt);
+    setAiCache(prev => ({...prev,[key]:advice})); setCurrentAdvice(advice); setAdviceLoading(false);
+  };
+
+  const getDailyAdvice = async (date) => {
+    const key = `daily-${date}`;
+    if (aiCache[key]) { setCurrentAdvice(aiCache[key]); setAdviceType("daily"); return; }
+    setAdviceLoading(true); setAdviceType("daily");
+    const dm = meals[date]||{}; const pfc = getDayPFC(date); const totalCal = getDayCalories(date);
+    let ms = "";
+    MEAL_SLOTS.forEach(({key:sk,label})=>{ const items=dm[sk]||[]; if(items.length){ms+=`\n【${label}】\n`;items.forEach(i=>{ms+=`- ${i.nutrition.name}: ${Math.round(i.nutrition.calories*i.servingMultiplier)}kcal\n`;})} });
+    const prompt = `あなたは管理栄養士のアシスタントです。以下の1日分の食事記録を分析し、総合的なアドバイスを日本語で提供してください。\n\n【日付】${date}${ms}\n【合計カロリー】${Math.round(totalCal)}kcal（目標:${profile.targetCalories}kcal）\n【PFCバランス】P:${pfc.protein.percentage.toFixed(0)}% F:${pfc.fat.percentage.toFixed(0)}% C:${pfc.carbohydrate.percentage.toFixed(0)}%\n【目標PFC】P:${profile.targetPFC.p}% F:${profile.targetPFC.f}% C:${profile.targetPFC.c}%\n\n1. 栄養バランス評価\n2. 良かった点\n3. 改善提案（3つ以内）\n\n400文字以内で回答してください。`;
+    const advice = await getAIAdvice(prompt);
+    setAiCache(prev => ({...prev,[key]:advice})); setCurrentAdvice(advice); setAdviceLoading(false);
+  };
+
+  // --- Styles ---
+  const S = {
+    app: { fontFamily: "'Hiragino Sans','Noto Sans JP',sans-serif", maxWidth: 480, margin: "0 auto", background: "#FAFAF8", minHeight: "100vh", color: "#1A1A1A", position: "relative", paddingBottom: 80 },
+    header: { background: "linear-gradient(135deg,#065F46,#047857,#059669)", padding: "20px 20px 16px", color: "white" },
+    card: { background: "white", borderRadius: 16, padding: 20, marginBottom: 12, boxShadow: "0 1px 3px rgba(0,0,0,0.06)", border: "1px solid #F0EDE8" },
+    navBar: { position: "fixed", bottom: 0, left: "50%", transform: "translateX(-50%)", width: "100%", maxWidth: 480, background: "white", borderTop: "1px solid #E5E7EB", display: "flex", justifyContent: "space-around", padding: "8px 0 env(safe-area-inset-bottom, 12px)", zIndex: 100 },
+    navItem: (a) => ({ display: "flex", flexDirection: "column", alignItems: "center", gap: 2, fontSize: 10, color: a?"#059669":"#9CA3AF", fontWeight: a?700:400, cursor: "pointer", background: "none", border: "none", padding: "4px 12px" }),
+    btn: (v="primary") => ({ padding: "10px 20px", borderRadius: 12, border: "none", fontWeight: 600, fontSize: 14, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 6, transition: "all 0.2s", ...(v==="primary"&&{background:"#059669",color:"white"}), ...(v==="secondary"&&{background:"#F3F4F6",color:"#374151"}), ...(v==="danger"&&{background:"#FEE2E2",color:"#DC2626"}), ...(v==="ghost"&&{background:"transparent",color:"#059669"}) }),
+    input: { width: "100%", padding: "12px 16px", borderRadius: 12, border: "1px solid #E5E7EB", fontSize: 15, outline: "none", background: "#FAFAF8", boxSizing: "border-box" },
+    sectionTitle: { fontSize: 13, fontWeight: 700, color: "#6B7280", letterSpacing: 1, marginBottom: 12 },
+  };
+
+  // ============ PAGES ============
+
+  const renderHome = () => {
+    const dm = meals[selectedDate]||{}; const totalCal = getDayCalories(selectedDate); const pfc = getDayPFC(selectedDate); const isToday = selectedDate === getToday();
+    return <div>
+      <div style={S.header}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+          <div><div style={{fontSize:13,opacity:0.85}}>{isToday?"今日":selectedDate}（{getDayOfWeek(selectedDate)}）</div><div style={{fontSize:26,fontWeight:800}}>NutriLog</div></div>
+          <div style={{textAlign:"right"}}><div style={{fontSize:32,fontWeight:800}}>{Math.round(totalCal)}</div><div style={{fontSize:11,opacity:0.8}}>/ {profile.targetCalories} kcal</div></div>
+        </div>
+        <div style={{marginTop:12}}><ProgressBar current={totalCal} target={profile.targetCalories} label="カロリー目標" /></div>
+      </div>
+      <div style={{padding:"16px 16px 0"}}>
+        <div style={S.card}><div style={S.sectionTitle}>PFCバランス</div><div style={{display:"flex",alignItems:"center",gap:20}}><PFCDonut pfc={pfc}/><div style={{flex:1}}><PFCLegend pfc={pfc}/><div style={{marginTop:12,fontSize:11,color:"#9CA3AF"}}>目標 P:{profile.targetPFC.p}% F:{profile.targetPFC.f}% C:{profile.targetPFC.c}%</div></div></div></div>
+        {MEAL_SLOTS.map(({key,label,icon,color})=>{
+          const items=dm[key]||[]; const slotCal=calcTotalCalories(items);
+          return <div key={key} style={S.card}>
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:items.length?12:0}}>
+              <div style={{display:"flex",alignItems:"center",gap:8}}><span style={{fontSize:20}}>{icon}</span><span style={{fontWeight:700,fontSize:15}}>{label}</span>{items.length>0&&<span style={{fontSize:13,color:"#6B7280",fontWeight:600}}>{Math.round(slotCal)} kcal</span>}</div>
+              <div style={{display:"flex",gap:6}}>
+                {items.length>0&&<button style={{...S.btn("ghost"),padding:"6px 10px",fontSize:12}} onClick={()=>getMealAdvice(selectedDate,key)}>💡 AI</button>}
+                <button style={{...S.btn("secondary"),padding:"6px 12px",fontSize:13}} onClick={()=>{setAddSlot(key);setAddMealTab("search");setCustomFood({name:"",ingredients:[{name:"",amount:""}],result:null,estimating:false});setPage("addMeal")}}>＋ 追加</button>
+              </div>
+            </div>
+            {items.map(item=><div key={item.id} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"8px 0",borderTop:"1px solid #F3F4F6"}}>
+              <div><div style={{fontSize:14,fontWeight:500}}>{item.nutrition.name}</div><div style={{fontSize:11,color:"#9CA3AF"}}>{item.servingMultiplier!==1&&`×${item.servingMultiplier} `}P:{(item.nutrition.protein*item.servingMultiplier).toFixed(1)}g F:{(item.nutrition.fat*item.servingMultiplier).toFixed(1)}g C:{(item.nutrition.carbohydrate*item.servingMultiplier).toFixed(1)}g</div></div>
+              <div style={{display:"flex",alignItems:"center",gap:8}}><span style={{fontSize:14,fontWeight:700,color}}>{Math.round(item.nutrition.calories*item.servingMultiplier)}<span style={{fontSize:10,fontWeight:400}}> kcal</span></span><button style={{background:"none",border:"none",cursor:"pointer",fontSize:14,color:"#D1D5DB",padding:4}} onClick={()=>removeMealItem(selectedDate,key,item.id)}>✕</button></div>
+            </div>)}
+          </div>;
+        })}
+        {getDayItems(selectedDate).length>0&&<button style={{...S.btn("primary"),width:"100%",justifyContent:"center",marginBottom:16,padding:14}} onClick={()=>getDailyAdvice(selectedDate)}>🤖 今日のAIアドバイスを見る</button>}
+      </div>
+    </div>;
+  };
+
+  const renderAddMeal = () => {
+    const slotInfo = MEAL_SLOTS.find(s=>s.key===addSlot);
+    const tab = addMealTab; const setTab = setAddMealTab;
+    return <div>
+      <div style={{...S.header,paddingBottom:20}}><div style={{display:"flex",alignItems:"center",gap:12}}><button style={{background:"none",border:"none",color:"white",fontSize:20,cursor:"pointer"}} onClick={()=>{setPage("home");setSearchQuery("");setSearchResults([])}}>←</button><div><div style={{fontSize:20,fontWeight:800}}>食事を追加</div><div style={{fontSize:12,opacity:0.8}}>{slotInfo?.icon} {slotInfo?.label} · {selectedDate}</div></div></div></div>
+      <div style={{padding:16}}>
+        <div style={{display:"flex",gap:6,marginBottom:16}}>{[{k:"search",l:"🔍 検索"},{k:"manual",l:"✏️ 手入力"},{k:"fav",l:"⭐ お気に入り"}].map(({k,l})=><button key={k} style={{...S.btn(tab===k?"primary":"secondary"),flex:1,justifyContent:"center",padding:"10px 6px",fontSize:13}} onClick={()=>setTab(k)}>{l}</button>)}</div>
+
+        {tab==="search"&&<div>
+          <div style={{marginBottom:12}}><input style={S.input} placeholder="料理名・食材名を入力（例：親子丼）" value={searchQuery} onChange={e=>handleSearch(e.target.value)} autoFocus/></div>
+          <div style={{marginBottom:16}}><div style={{fontSize:12,color:"#6B7280",marginBottom:6}}>分量</div><div style={{display:"flex",gap:6}}>{[0.5,1,1.5,2].map(m=><button key={m} style={{...S.btn(servingMultiplier===m?"primary":"secondary"),flex:1,justifyContent:"center",padding:"8px 4px",fontSize:13}} onClick={()=>setServingMultiplier(m)}>{m===1?"1人前":`${m}人前`}</button>)}</div></div>
+          {searchResults.length>0&&searchResults.map(food=><div key={food.id} style={{...S.card,padding:14,cursor:"pointer",display:"flex",justifyContent:"space-between",alignItems:"center"}}><div style={{flex:1}} onClick={()=>addMealItem(food)}><div style={{fontWeight:600,fontSize:14,marginBottom:4}}>{food.name}</div><div style={{fontSize:11,color:"#6B7280"}}>{Math.round(food.calories*servingMultiplier)} kcal · P:{(food.protein*servingMultiplier).toFixed(1)}g F:{(food.fat*servingMultiplier).toFixed(1)}g C:{(food.carbohydrate*servingMultiplier).toFixed(1)}g</div>{food.source==="ai_estimated"&&<span style={{fontSize:10,color:"#F59E0B",fontWeight:600}}>🤖 AI推定</span>}</div><div style={{display:"flex",gap:6,alignItems:"center"}}><button style={{background:"none",border:"none",cursor:"pointer",fontSize:18}} onClick={e=>{e.stopPropagation();toggleFavorite(food)}}>{isFavorite(food.id)?"⭐":"☆"}</button><button style={{background:"none",border:"none",cursor:"pointer",fontSize:14,color:"#6B7280"}} onClick={e=>{e.stopPropagation();setDetailFood(food);setPage("detail")}}>ℹ️</button></div></div>)}
+          {searchQuery.trim()&&!searchResults.length&&<div style={{textAlign:"center",padding:20}}><p style={{color:"#6B7280",fontSize:13,marginBottom:12}}>「{searchQuery}」はデータベースにありません</p><button style={S.btn("primary")} onClick={handleAIEstimate} disabled={isEstimating}>{isEstimating?"⏳ AI推定中...":"🤖 AIで栄養素を推定"}</button></div>}
+          {!searchQuery.trim()&&<div style={{textAlign:"center",padding:30,color:"#9CA3AF",fontSize:13}}>料理名や食材名を入力して検索してください。<br/>見つからない場合はAIが栄養素を推定します。</div>}
+        </div>}
+
+        {tab==="manual"&&(()=>{
+          const cf=customFood; const igs=cf.ingredients||[{name:"",amount:""}];
+          const updateName=v=>setCustomFood({...cf,name:v,result:null});
+          const updateIg=(i,field,v)=>{const u=[...igs];u[i]={...u[i],[field]:v};setCustomFood({...cf,ingredients:u,result:null})};
+          const addIg=()=>setCustomFood({...cf,ingredients:[...igs,{name:"",amount:""}],result:null});
+          const removeIg=i=>{if(igs.length<=1)return;setCustomFood({...cf,ingredients:igs.filter((_,j)=>j!==i),result:null})};
+          const filled=igs.filter(ig=>ig.name.trim());
+          const canEst=cf.name.trim()&&filled.length>0&&!cf.estimating;
+
+          const doEstimate=async()=>{
+            if(!canEst)return;
+            setCustomFood({...cf,estimating:true,result:null});
+            const result=await estimateIngredientsAI(cf.name,igs);
+            setCustomFood(prev=>({...prev,estimating:false,result}));
+          };
+          const doSubmit=()=>{
+            if(!cf.result)return;
+            const r=cf.result;
+            const nf={id:generateId(),name:r.dishName||cf.name,servingSize:r.servingSize||100,calories:r.total.calories,protein:r.total.protein,fat:r.total.fat,carbohydrate:r.total.carbohydrate,fiber:r.total.fiber||0,sodium:r.total.sodium||0,confidence:r.confidence||"medium",source:"ai_estimated"};
+            setEstimatedFoods(p=>[...p,nf]);
+            addMealItem(nf);
+            setCustomFood({name:"",ingredients:[{name:"",amount:""}],result:null,estimating:false});
+          };
+          const fs={...S.input,marginBottom:0};
+          const ls={fontSize:12,color:"#6B7280",marginBottom:4,display:"block"};
+          return <div>
+            <div style={S.card}>
+              <div style={{...S.sectionTitle,marginBottom:16}}>🤖 食材からAI栄養算出</div>
+              <div style={{marginBottom:16}}><label style={ls}>料理名 <span style={{color:"#EF4444"}}>*</span></label><input style={fs} placeholder="例：チキンサラダ" value={cf.name} onChange={e=>updateName(e.target.value)} autoFocus/></div>
+              <label style={{...ls,marginBottom:10}}>食材と分量 <span style={{color:"#EF4444"}}>*</span></label>
+              {igs.map((ig,idx)=><div key={idx} style={{display:"flex",gap:8,marginBottom:8,alignItems:"center"}}><input style={{...fs,flex:2}} placeholder="食材名（例：鶏むね肉）" value={ig.name} onChange={e=>updateIg(idx,"name",e.target.value)}/><input style={{...fs,flex:1}} placeholder="分量（例：200g）" value={ig.amount} onChange={e=>updateIg(idx,"amount",e.target.value)}/>{igs.length>1&&<button style={{background:"none",border:"none",cursor:"pointer",fontSize:16,color:"#D1D5DB",padding:"4px",flexShrink:0}} onClick={()=>removeIg(idx)}>✕</button>}</div>)}
+              <button style={{...S.btn("ghost"),fontSize:13,padding:"8px 0",width:"100%"}} onClick={addIg}>＋ 食材を追加</button>
+            </div>
+            <button style={{...S.btn("primary"),width:"100%",justifyContent:"center",padding:14,opacity:canEst?1:0.4,cursor:canEst?"pointer":"not-allowed"}} onClick={doEstimate} disabled={!canEst}>{cf.estimating?"⏳ AIが栄養素を計算中...":"🤖 AIで栄養素を算出"}</button>
+            {cf.result&&<div style={{marginTop:12}}>
+              <div style={S.card}><div style={{...S.sectionTitle,marginBottom:12}}>食材別の栄養素</div>{(cf.result.ingredients||[]).map((ig,idx)=><div key={idx} style={{padding:"10px 0",borderBottom:idx<cf.result.ingredients.length-1?"1px solid #F3F4F6":"none"}}><div style={{display:"flex",justifyContent:"space-between",alignItems:"baseline"}}><div><span style={{fontWeight:600,fontSize:14}}>{ig.name}</span><span style={{fontSize:11,color:"#9CA3AF",marginLeft:6}}>{ig.amount}</span></div><span style={{fontWeight:700,fontSize:14,color:"#059669"}}>{Math.round(ig.calories)} kcal</span></div><div style={{fontSize:11,color:"#6B7280",marginTop:3}}><span style={{color:PFC_COLORS.protein}}>P:{ig.protein?.toFixed(1)}g</span><span style={{margin:"0 6px",color:"#D1D5DB"}}>·</span><span style={{color:PFC_COLORS.fat}}>F:{ig.fat?.toFixed(1)}g</span><span style={{margin:"0 6px",color:"#D1D5DB"}}>·</span><span style={{color:PFC_COLORS.carb}}>C:{ig.carbohydrate?.toFixed(1)}g</span></div></div>)}</div>
+              <div style={{...S.card,background:"#F0FDF4",border:"1px solid #BBF7D0"}}><div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12}}><div><div style={{fontSize:12,color:"#059669",fontWeight:600,marginBottom:2}}>合計</div><div style={{fontWeight:800,fontSize:17}}>{cf.result.dishName||cf.name}</div></div><div style={{textAlign:"right"}}><div style={{fontSize:28,fontWeight:800,color:"#059669"}}>{Math.round(cf.result.total.calories)}</div><div style={{fontSize:11,color:"#6B7280"}}>kcal</div></div></div><div style={{display:"flex",gap:16,fontSize:13}}><span><span style={{color:PFC_COLORS.protein,fontWeight:700}}>P</span> {cf.result.total.protein?.toFixed(1)}g</span><span><span style={{color:PFC_COLORS.fat,fontWeight:700}}>F</span> {cf.result.total.fat?.toFixed(1)}g</span><span><span style={{color:PFC_COLORS.carb,fontWeight:700}}>C</span> {cf.result.total.carbohydrate?.toFixed(1)}g</span></div>{cf.result.confidence&&<div style={{fontSize:11,color:"#9CA3AF",marginTop:8}}>推定精度: {cf.result.confidence==="high"?"🟢 高":cf.result.confidence==="medium"?"🟡 中":"🔴 低"}</div>}</div>
+              <button style={{...S.btn("primary"),width:"100%",justifyContent:"center",padding:14}} onClick={doSubmit}>✅ この内容で記録する</button>
+            </div>}
+            {!cf.result&&!cf.estimating&&<div style={{textAlign:"center",marginTop:16,fontSize:12,color:"#9CA3AF",lineHeight:1.7}}>料理名と食材を入力して「AIで栄養素を算出」を押すと、<br/>各食材のカロリー・PFCをAIが自動計算します。</div>}
+          </div>;
+        })()}
+
+        {tab==="fav"&&<div>
+          {!favorites.length?<div style={{textAlign:"center",padding:30,color:"#9CA3AF",fontSize:13}}>お気に入りがまだありません。<br/>検索結果から⭐で登録できます。</div>
+          :favorites.map(food=><div key={food.id} style={{...S.card,padding:14,cursor:"pointer",display:"flex",justifyContent:"space-between",alignItems:"center"}} onClick={()=>addMealItem(food)}><div><div style={{fontWeight:600,fontSize:14}}>{food.name}</div><div style={{fontSize:11,color:"#6B7280"}}>{Math.round(food.calories*servingMultiplier)} kcal</div></div><button style={{background:"none",border:"none",cursor:"pointer",fontSize:18}} onClick={e=>{e.stopPropagation();toggleFavorite(food)}}>⭐</button></div>)}
+        </div>}
+      </div>
+    </div>;
+  };
+
+  const renderDetail = () => {
+    if(!detailFood) return null;
+    const pfc = calcPFC([{nutrition:detailFood,servingMultiplier:1}]);
+    return <div>
+      <div style={{...S.header,paddingBottom:20}}><div style={{display:"flex",alignItems:"center",gap:12}}><button style={{background:"none",border:"none",color:"white",fontSize:20,cursor:"pointer"}} onClick={()=>setPage(addSlot?"addMeal":"home")}>←</button><div style={{fontSize:20,fontWeight:800}}>栄養詳細</div></div></div>
+      <div style={{padding:16}}>
+        <div style={S.card}><h2 style={{fontSize:20,fontWeight:800,marginBottom:4}}>{detailFood.name}</h2><div style={{fontSize:12,color:"#6B7280",marginBottom:16}}>基準量: {detailFood.servingSize}g{detailFood.source==="ai_estimated"&&" · 🤖 AI推定"}</div><div style={{display:"flex",alignItems:"center",gap:20,marginBottom:20}}><PFCDonut pfc={pfc} size={120}/><div><div style={{fontSize:36,fontWeight:800,color:"#059669"}}>{detailFood.calories}</div><div style={{fontSize:12,color:"#6B7280"}}>kcal</div></div></div><PFCLegend pfc={pfc}/></div>
+        <div style={S.card}><div style={S.sectionTitle}>栄養成分</div>{[{l:"カロリー",v:`${detailFood.calories} kcal`},{l:"タンパク質",v:`${detailFood.protein} g`},{l:"脂質",v:`${detailFood.fat} g`},{l:"炭水化物",v:`${detailFood.carbohydrate} g`},{l:"食物繊維",v:`${detailFood.fiber} g`},{l:"ナトリウム",v:`${detailFood.sodium} mg`}].map(({l,v},i)=><div key={i} style={{display:"flex",justifyContent:"space-between",padding:"10px 0",borderBottom:i<5?"1px solid #F3F4F6":"none"}}><span style={{color:"#6B7280",fontSize:14}}>{l}</span><span style={{fontWeight:600,fontSize:14}}>{v}</span></div>)}</div>
+      </div>
+    </div>;
+  };
+
+  const renderCalendar = () => {
+    const year=calendarMonth.getFullYear(); const month=calendarMonth.getMonth();
+    const firstDay=new Date(year,month,1).getDay(); const daysInMonth=new Date(year,month+1,0).getDate();
+    const weeks=[]; let week=new Array(firstDay).fill(null);
+    for(let d=1;d<=daysInMonth;d++){week.push(d);if(week.length===7){weeks.push(week);week=[]}}
+    if(week.length){while(week.length<7)week.push(null);weeks.push(week)}
+    const mNames=["1月","2月","3月","4月","5月","6月","7月","8月","9月","10月","11月","12月"];
+    return <div>
+      <div style={S.header}><div style={{fontSize:22,fontWeight:800}}>カレンダー</div></div>
+      <div style={{padding:16}}>
+        <div style={S.card}>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16}}><button style={{...S.btn("ghost"),padding:"6px 12px"}} onClick={()=>setCalendarMonth(new Date(year,month-1))}>◀</button><span style={{fontWeight:800,fontSize:18}}>{year}年 {mNames[month]}</span><button style={{...S.btn("ghost"),padding:"6px 12px"}} onClick={()=>setCalendarMonth(new Date(year,month+1))}>▶</button></div>
+          <div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)",gap:2,textAlign:"center",marginBottom:8}}>{["日","月","火","水","木","金","土"].map((d,i)=><div key={d} style={{fontSize:11,fontWeight:600,color:i===0?"#EF4444":i===6?"#3B82F6":"#9CA3AF",padding:4}}>{d}</div>)}</div>
+          {weeks.map((w,wi)=><div key={wi} style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)",gap:2}}>{w.map((day,di)=>{
+            if(!day)return<div key={di}/>;
+            const ds=`${year}-${String(month+1).padStart(2,"0")}-${String(day).padStart(2,"0")}`;
+            const cal=getDayCalories(ds); const has=cal>0; const isSel=ds===selectedDate; const isT=ds===getToday(); const over=cal>profile.targetCalories;
+            return<button key={di} style={{padding:"6px 2px",borderRadius:10,border:isSel?"2px solid #059669":"2px solid transparent",background:isSel?"#ECFDF5":isT?"#F0FDF4":"transparent",cursor:"pointer",textAlign:"center",minHeight:52}} onClick={()=>{setSelectedDate(ds);setPage("home")}}>
+              <div style={{fontSize:14,fontWeight:isT?800:500,color:di===0?"#EF4444":di===6?"#3B82F6":"#1A1A1A"}}>{day}</div>
+              {has&&<><div style={{width:6,height:6,borderRadius:"50%",background:over?"#EF4444":"#10B981",margin:"2px auto"}}/><div style={{fontSize:8,color:"#9CA3AF"}}>{Math.round(cal)}</div></>}
+            </button>;
+          })}</div>)}
+        </div>
+        {(()=>{
+          const last7=[]; for(let i=6;i>=0;i--){const d=new Date();d.setDate(d.getDate()-i);const ds=formatDate(d);last7.push({date:ds,cal:getDayCalories(ds),day:getDayOfWeek(ds)})}
+          const avg=last7.reduce((s,d)=>s+d.cal,0)/7;
+          return<div style={S.card}><div style={S.sectionTitle}>過去7日間</div><div style={{height:160,marginBottom:12}}><ResponsiveContainer><LineChart data={last7}><CartesianGrid strokeDasharray="3 3" stroke="#F0F0F0"/><XAxis dataKey="day" tick={{fontSize:11}}/><YAxis tick={{fontSize:11}}/><Tooltip formatter={v=>[`${Math.round(v)} kcal`]}/><Line type="monotone" dataKey="cal" stroke="#059669" strokeWidth={2} dot={{r:4}}/></LineChart></ResponsiveContainer></div><div style={{fontSize:13,color:"#6B7280",textAlign:"center"}}>平均: <span style={{fontWeight:700,color:"#059669"}}>{Math.round(avg)} kcal</span> / 日</div></div>;
+        })()}
+      </div>
+    </div>;
+  };
+
+  const renderFavorites = () => {
+    const sorted=[...favorites].sort((a,b)=>favSortBy==="name"?a.name.localeCompare(b.name):a.calories-b.calories);
+    return <div>
+      <div style={S.header}><div style={{fontSize:22,fontWeight:800}}>⭐ お気に入り</div></div>
+      <div style={{padding:16}}>
+        {!favorites.length?<div style={{textAlign:"center",padding:40,color:"#9CA3AF"}}><div style={{fontSize:40,marginBottom:12}}>⭐</div><div style={{fontSize:14}}>お気に入りがまだありません</div></div>
+        :<><div style={{display:"flex",gap:6,marginBottom:12}}>{[{k:"name",l:"名前順"},{k:"calories",l:"カロリー順"}].map(({k,l})=><button key={k} style={S.btn(favSortBy===k?"primary":"secondary")} onClick={()=>setFavSortBy(k)}>{l}</button>)}</div>
+        {sorted.map(food=><div key={food.id} style={{...S.card,padding:14,display:"flex",justifyContent:"space-between",alignItems:"center"}}><div onClick={()=>{setDetailFood(food);setPage("detail")}} style={{cursor:"pointer",flex:1}}><div style={{fontWeight:600,fontSize:14}}>{food.name}</div><div style={{fontSize:11,color:"#6B7280"}}>{food.calories} kcal</div></div><button style={{background:"none",border:"none",cursor:"pointer",color:"#EF4444",fontSize:13}} onClick={()=>toggleFavorite(food)}>削除</button></div>)}</>}
+      </div>
+    </div>;
+  };
+
+  const renderSettings = () => {
+    const ep=editingProfile||profile;
+    const setEp=v=>setEditingProfile(v);
+    const save=()=>{setProfile(ep);localStorage.setItem("nutrilog-api-key",apiKeyInput);setPage("home")};
+    return <div>
+      <div style={S.header}><div style={{fontSize:22,fontWeight:800}}>⚙️ 設定</div></div>
+      <div style={{padding:16}}>
+        <div style={S.card}>
+          <div style={S.sectionTitle}>🔑 Claude APIキー</div>
+          <p style={{fontSize:12,color:"#6B7280",marginBottom:8}}>AI機能（栄養推定・アドバイス）を使うにはAPIキーが必要です。<br/><a href="https://console.anthropic.com/" target="_blank" rel="noopener" style={{color:"#059669"}}>console.anthropic.com</a> で取得できます。</p>
+          <input style={S.input} type="password" placeholder="sk-ant-..." value={apiKeyInput} onChange={e=>setApiKeyInput(e.target.value)}/>
+          {apiKeyInput&&<div style={{fontSize:11,color:"#10B981",marginTop:4}}>✓ 設定済み</div>}
+        </div>
+        <div style={S.card}>
+          <div style={S.sectionTitle}>目標設定</div>
+          <label style={{fontSize:13,color:"#6B7280",display:"block",marginBottom:4}}>目標カロリー (kcal)</label>
+          <input style={{...S.input,marginBottom:16}} type="number" value={ep.targetCalories} onChange={e=>setEp({...ep,targetCalories:parseInt(e.target.value)||0})}/>
+          <label style={{fontSize:13,color:"#6B7280",display:"block",marginBottom:4}}>目標PFCバランス (%)</label>
+          <div style={{display:"flex",gap:8,marginBottom:16}}>{[{k:"p",l:"P",c:PFC_COLORS.protein},{k:"f",l:"F",c:PFC_COLORS.fat},{k:"c",l:"C",c:PFC_COLORS.carb}].map(({k,l,c})=><div key={k} style={{flex:1}}><div style={{fontSize:11,color:c,fontWeight:600,marginBottom:4}}>{l}</div><input style={{...S.input,textAlign:"center"}} type="number" value={ep.targetPFC[k]} onChange={e=>setEp({...ep,targetPFC:{...ep.targetPFC,[k]:parseInt(e.target.value)||0}})}/></div>)}</div>
+        </div>
+        <div style={S.card}>
+          <div style={S.sectionTitle}>身体情報</div>
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
+            {[{k:"height",l:"身長 (cm)"},{k:"weight",l:"体重 (kg)"},{k:"age",l:"年齢"}].map(({k,l})=><div key={k}><label style={{fontSize:12,color:"#6B7280"}}>{l}</label><input style={S.input} type="number" value={ep[k]} onChange={e=>setEp({...ep,[k]:parseFloat(e.target.value)||0})}/></div>)}
+            <div><label style={{fontSize:12,color:"#6B7280"}}>性別</label><select style={S.input} value={ep.gender} onChange={e=>setEp({...ep,gender:e.target.value})}><option value="male">男性</option><option value="female">女性</option><option value="other">その他</option></select></div>
+          </div>
+        </div>
+        <div style={{display:"flex",gap:8,marginTop:8}}>
+          <button style={{...S.btn("secondary"),flex:1,justifyContent:"center"}} onClick={()=>setPage("home")}>キャンセル</button>
+          <button style={{...S.btn("primary"),flex:1,justifyContent:"center"}} onClick={save}>保存</button>
+        </div>
+        <div style={{...S.card,marginTop:24}}><div style={S.sectionTitle}>データ管理</div><button style={{...S.btn("danger"),width:"100%",justifyContent:"center"}} onClick={()=>{if(confirm("すべてのデータを削除しますか？")){setMeals({});setFavorites({});setAiCache({});setEstimatedFoods([]);setProfile(DEFAULT_PROFILE);localStorage.clear()}}}>🗑️ すべてのデータをリセット</button></div>
+      </div>
+    </div>;
+  };
+
+  const renderAdviceModal = () => {
+    if(!adviceLoading&&!currentAdvice)return null;
+    return <div style={{position:"fixed",top:0,left:0,right:0,bottom:0,background:"rgba(0,0,0,0.5)",zIndex:200,display:"flex",alignItems:"flex-end",justifyContent:"center"}} onClick={()=>{setCurrentAdvice(null);setAdviceType(null)}}>
+      <div style={{background:"white",borderRadius:"24px 24px 0 0",padding:24,maxWidth:480,width:"100%",maxHeight:"70vh",overflow:"auto"}} onClick={e=>e.stopPropagation()}>
+        <div style={{width:40,height:4,background:"#D1D5DB",borderRadius:2,margin:"0 auto 16px"}}/>
+        <div style={{fontSize:18,fontWeight:800,marginBottom:16}}>🤖 AIアドバイス <span style={{fontSize:12,color:"#6B7280",fontWeight:400}}>{adviceType==="meal"?"食事分析":adviceType==="daily"?"1日の総合分析":""}</span></div>
+        {adviceLoading?<div style={{textAlign:"center",padding:30}}><div style={{fontSize:32,marginBottom:12,animation:"pulse 1.5s infinite"}}>🤖</div><div style={{color:"#6B7280"}}>分析中...</div></div>
+        :<div style={{fontSize:14,lineHeight:1.8,color:"#374151",whiteSpace:"pre-wrap"}}>{currentAdvice}</div>}
+        <button style={{...S.btn("secondary"),width:"100%",justifyContent:"center",marginTop:16}} onClick={()=>{setCurrentAdvice(null);setAdviceType(null)}}>閉じる</button>
+      </div>
+    </div>;
+  };
+
+  return <div style={S.app}>
+    {page==="home"&&renderHome()}
+    {page==="addMeal"&&renderAddMeal()}
+    {page==="detail"&&renderDetail()}
+    {page==="calendar"&&renderCalendar()}
+    {page==="favorites"&&renderFavorites()}
+    {page==="settings"&&renderSettings()}
+    {renderAdviceModal()}
+    {!["addMeal","detail"].includes(page)&&<div style={S.navBar}>
+      {[{k:"home",icon:"🏠",l:"ホーム"},{k:"calendar",icon:"📅",l:"カレンダー"},{k:"favorites",icon:"⭐",l:"お気に入り"},{k:"settings",icon:"⚙️",l:"設定"}].map(({k,icon,l})=>
+        <button key={k} style={S.navItem(page===k)} onClick={()=>{if(k==="settings"){setEditingProfile({...profile});setApiKeyInput(getApiKey())}setPage(k)}}><span style={{fontSize:20}}>{icon}</span><span>{l}</span></button>
+      )}
+    </div>}
+  </div>;
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<NutriLog />);
+</script>
+</body>
+</html>
